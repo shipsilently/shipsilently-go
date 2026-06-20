@@ -1,0 +1,66 @@
+name: Release
+
+# Go modules have no registry — a pushed `vX.Y.Z` tag *is* the release.
+# This workflow validates the tag, cuts a GitHub Release, and warms the module
+# proxy so `go get` resolves the new version immediately.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to (re)release, e.g. v1.2.3'
+        type: string
+        required: true
+
+permissions:
+  contents: write # create the GitHub Release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Verify, vet & test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Verify module path matches this repo
+        run: |
+          WANT="github.com/${GITHUB_REPOSITORY}"
+          GOT="$(go list -m)"
+          if [ "$WANT" != "$GOT" ]; then
+            echo "::error::go.mod module is '$GOT' but must be '$WANT' for 'go get' to work"
+            exit 1
+          fi
+          echo "module path OK: $GOT"
+
+      - name: Resolve tag
+        id: t
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          [ -z "$TAG" ] && TAG="$GITHUB_REF_NAME"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "${{ steps.t.outputs.tag }}" >/dev/null 2>&1; then
+            gh release create "${{ steps.t.outputs.tag }}" --generate-notes --title "${{ steps.t.outputs.tag }}"
+          else
+            echo "Release ${{ steps.t.outputs.tag }} already exists."
+          fi
+
+      - name: Warm the Go module proxy
+        run: |
+          GOPROXY=proxy.golang.org go list -m "github.com/${GITHUB_REPOSITORY}@${{ steps.t.outputs.tag }}" || \
+            echo "Proxy warm is best-effort; pkg.go.dev will index shortly."
