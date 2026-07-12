@@ -85,7 +85,32 @@ Evaluates all flags for the user context in a single batch request.
 
 ### `(*Client).Stream(ctx, userCtx, handler) (cancel func(), error)`
 
-Opens an SSE connection. `handler` is called with the full flag map on every update. Reconnects automatically with exponential backoff (up to 30s). Call `cancel()` to stop.
+Opens an SSE connection. `handler` is called with the full flag map on connect and on every update. Call `cancel()` to stop.
+
+## Resilience
+
+The SDK is designed so that **no failure ever requires an application restart to recover**:
+
+- **No terminal states.** On any stream failure the SDK polls to keep data fresh *while* reconnecting with full-jitter exponential backoff (base 1s, cap 60s), forever. The backoff ladder resets once a connection stays healthy for one heartbeat interval.
+- **Auth errors are retryable.** A 401/403 gets the same backoff as a network error — key rotations race server-side caches, so a valid key can be rejected transiently and the SDK cannot distinguish that from revocation. If the key really is revoked, the cost is one small request a minute; if it isn't, your fleet self-heals with zero intervention.
+- **Last-known-good cache.** `Evaluate`/`EvaluateAll` serve the most recent successful values (with a `nil` error) when a request fails, including on 401. Only a successful response ever replaces the cache; a definitive 404 returns your default. Opt out with `Config.DisableCache`.
+- **Heartbeat watchdog.** The server sends a heartbeat every 30s; if the stream is silent past `Retry.HeartbeatTimeout` (default 90s), the SDK treats the connection as dead and reconnects — silent middlebox drops don't strand you on a stale stream.
+- **Feature gates aren't outages.** A 402 (streaming requires Pro) switches to polling every `PollingInterval` (default 30s) instead of hammering a door that's closed on purpose.
+- **Quiet logs.** Warnings are deduplicated to at most one line per minute per failure class via `Config.Logger`, with a single line on recovery.
+
+Tuning:
+
+```go
+client := shipsilently.New(shipsilently.Config{
+    APIKey: "sk_live_...",
+    Retry: shipsilently.RetryConfig{
+        BaseDelay:        time.Second,      // first-attempt backoff base
+        MaxDelay:         60 * time.Second, // backoff ceiling
+        HeartbeatTimeout: 90 * time.Second, // silence → reconnect
+    },
+    PollingInterval: 30 * time.Second, // refresh cadence when plan-gated
+})
+```
 
 ## UserContext
 
