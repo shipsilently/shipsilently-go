@@ -1,6 +1,6 @@
 # shipsilently-go
 
-Go SDK for the [ShipSilently](https://shipsilently.com) feature flag service.
+Go SDK for the [ShipSilently](https://shipsilently.com) feature flag service. See the [Go SDK docs](https://www.shipsilently.com/docs/go/) for the full guide.
 
 ## Installation
 
