@@ -427,8 +427,15 @@ func (c *Client) connectSSE(ctx context.Context, ctxJSON []byte, userCtx UserCon
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Cache-Control", "no-cache")
 
-	// Use a client without timeout for SSE
-	sseClient := &http.Client{}
+	// SSE needs a client without the overall request timeout, but must keep the
+	// configured client's Transport (proxy, custom CA pool, mTLS) and cookie
+	// jar — a bare &http.Client{} silently broke streaming for anyone who set
+	// Config.HTTP for their network environment.
+	sseClient := &http.Client{
+		Transport:     c.http.Transport,
+		CheckRedirect: c.http.CheckRedirect,
+		Jar:           c.http.Jar,
+	}
 	resp, err := sseClient.Do(req)
 	if err != nil {
 		return err
